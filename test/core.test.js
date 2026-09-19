@@ -21,6 +21,13 @@ import {
   MAX_HEARTBEAT_MS,
   BOOT_CHECK_DELAYS,
   localDay,
+  localTime,
+  weekdayCn,
+  renderTemplate,
+  makeHistoryEntry,
+  appendHistory,
+  normalizeHistory,
+  createHistoryStore,
   targetKey,
   activeTargets,
   resolveMessage,
@@ -779,5 +786,192 @@ describe('辅助纯函数', () => {
     assert.deepEqual(activeTargets({}), []);
     assert.deepEqual(activeTargets(null), []);
     assert.deepEqual(activeTargets({ targets: 'nope' }), []);
+  });
+});
+
+
+// ══════════════════════════════════════════════════════════════
+// v0.3.0 新功能（[补充 2026-09-19] 原实现未附带测试，此处补齐）
+// ══════════════════════════════════════════════════════════════
+
+describe('renderTemplate —— 消息模板变量', () => {
+  const fixed = new Date(2026, 8, 19, 14, 30, 5);   // 2026-09-19 14:30:05 周六
+
+  test('{time} 替换为 HH:MM', () => {
+    assert.equal(renderTemplate('现在是 {time}', fixed), '现在是 14:30');
+  });
+
+  test('{date} 替换为 YYYY-MM-DD', () => {
+    assert.equal(renderTemplate('今天是 {date}', fixed), '今天是 2026-09-19');
+  });
+
+  test('{weekday} 替换为中文星期', () => {
+    assert.equal(renderTemplate('今天 {weekday}', fixed), '今天 星期六');
+  });
+
+  test('★转义：{{time}} → 字面量 {time}，不被替换', () => {
+    assert.equal(renderTemplate('{{time}}', fixed), '{time}');
+  });
+
+  test('★转义产物不做二次替换（防注入）', () => {
+    // 实现规则：`{{...}}` 整体消费，内部不做任何替换。
+    // {{{time}}} 的最外层两对花括号先被消费 → 剩余 {time} 作为字面量输出。
+    // 关键性质：time 从未被替换（若用「先替换后转义」两趟法，这里会变成 14:30）
+    assert.equal(renderTemplate('{{{time}}}', fixed), '{{time}}');
+    assert.ok(!renderTemplate('{{{time}}}', fixed).includes('14:30'),
+      '转义内容绝不能被替换');
+  });
+
+  test('未知变量原样保留（不替换成空）', () => {
+    assert.equal(renderTemplate('{unknown} 和 {time}', fixed), '{unknown} 和 14:30');
+  });
+
+  test('未闭合的 {{ 退化为普通文本，不吞掉后续内容', () => {
+    assert.equal(renderTemplate('a{{b', fixed), 'a{{b');
+  });
+
+  test('多个变量混用', () => {
+    assert.equal(
+      renderTemplate('{date} {weekday} {time}', fixed),
+      '2026-09-19 星期六 14:30',
+    );
+  });
+
+  test('非字符串入参原样返回（不崩）', () => {
+    assert.equal(renderTemplate(null, fixed), null);
+    assert.equal(renderTemplate(undefined, fixed), undefined);
+    assert.equal(renderTemplate(123, fixed), 123);
+  });
+
+  test('无变量的文本原样返回', () => {
+    assert.equal(renderTemplate('纯文本', fixed), '纯文本');
+  });
+});
+
+describe('localTime / weekdayCn', () => {
+  test('localTime 补零到 HH:MM', () => {
+    assert.equal(localTime(new Date(2026, 0, 1, 9, 5)), '09:05');
+  });
+
+  test('weekdayCn 覆盖一周七天', () => {
+    // 2026-09-14 是周一
+    const names = [];
+    for (let d = 0; d < 7; d++) {
+      names.push(weekdayCn(new Date(2026, 8, 14 + d)));
+    }
+    assert.deepEqual(names, ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日']);
+  });
+});
+
+describe('唤醒历史（makeHistoryEntry / appendHistory）', () => {
+  test('makeHistoryEntry 产出必要字段', () => {
+    const e = makeHistoryEntry({ target: 't1', kind: 'reboot', ok: true, at: new Date(2026, 8, 19, 10, 0) });
+    assert.equal(e.target, 't1');
+    assert.equal(e.kind, 'reboot');
+    assert.equal(e.ok, true);
+    assert.ok(e.at, '必须有时间戳');
+  });
+
+  test('appendHistory 追加到末尾', () => {
+    const h = appendHistory([], { target: 'a', kind: 'reboot', ok: true });
+    assert.equal(h.length, 1);
+    assert.equal(h[0].target, 'a');
+  });
+
+  test('★appendHistory 遵守上限（环形缓冲，丢最旧）', () => {
+    let h = [];
+    for (let i = 0; i < 60; i++) {
+      h = appendHistory(h, { target: 't' + i, kind: 'daily', ok: true }, 50);
+    }
+    assert.equal(h.length, 50, '不得超过上限');
+    assert.equal(h[0].target, 't10', '最旧的应被丢弃');
+    assert.equal(h[49].target, 't59', '最新的一定保留');
+  });
+
+  test('appendHistory 不修改原数组（纯函数）', () => {
+    const orig = [{ target: 'x' }];
+    const out = appendHistory(orig, { target: 'y' });
+    assert.equal(orig.length, 1, '原数组不应被改动');
+    assert.equal(out.length, 2);
+  });
+
+  test('appendHistory 容忍入参不是数组', () => {
+    assert.equal(appendHistory(null, { target: 'a' }).length, 1);
+    assert.equal(appendHistory(undefined, { target: 'a' }).length, 1);
+    assert.equal(appendHistory('bad', { target: 'a' }).length, 1);
+  });
+
+  test('normalizeHistory 过滤畸形条目，不崩', () => {
+    const out = normalizeHistory([null, undefined, 42, { target: 'ok', kind: 'reboot', ok: true }, 'junk']);
+    assert.ok(Array.isArray(out));
+    assert.ok(out.every((e) => e && typeof e === 'object'));
+  });
+
+  test('normalizeHistory 对非数组输入返回空数组', () => {
+    assert.deepEqual(normalizeHistory(null), []);
+    assert.deepEqual(normalizeHistory('x'), []);
+    assert.deepEqual(normalizeHistory({}), []);
+  });
+});
+
+describe('createHistoryStore —— 持久化容错（依赖注入 API）', () => {
+  /** 用内存对象模拟文件系统读写 */
+  const memIo = (initial = {}) => {
+    const files = { ...initial };
+    return {
+      files,
+      readJson: async (f, dflt) => (f in files ? JSON.parse(JSON.stringify(files[f])) : dflt),
+      writeJson: async (f, v) => { files[f] = JSON.parse(JSON.stringify(v)); },
+    };
+  };
+
+  test('读取不存在的文件 → 返回空历史，不抛', async () => {
+    const io = memIo();
+    const store = createHistoryStore(io);
+    const h = await store.load('history.json');
+    assert.deepEqual(h, []);
+  });
+
+  test('★文件被手工改坏（非数组内容）→ 归一化，不崩', async () => {
+    const io = memIo({ 'history.json': { not: 'an array' } });
+    const store = createHistoryStore(io);
+    const h = await store.load('history.json');
+    assert.ok(Array.isArray(h), '必须归一化成数组');
+  });
+
+  test('record 追加后能 load 回来（往返一致）', async () => {
+    const io = memIo();
+    const store = createHistoryStore(io);
+    await store.record('h.json', { target: 't1', kind: 'reboot', ok: true });
+    await store.record('h.json', { target: 't2', kind: 'daily', ok: false });
+    const h = await store.load('h.json');
+    assert.equal(h.length, 2);
+    assert.equal(h[0].target, 't1');
+    assert.equal(h[1].ok, false);
+  });
+
+  test('record 返回 {history, entry}', async () => {
+    const io = memIo();
+    const store = createHistoryStore(io);
+    const r = await store.record('h.json', { target: 'x', kind: 'reboot', ok: true });
+    assert.ok(Array.isArray(r.history));
+    assert.equal(r.entry.target, 'x');
+  });
+
+  test('★遵守 limit（写入超过上限后只保留最近 N 条）', async () => {
+    const io = memIo();
+    const store = createHistoryStore({ ...io, limit: 5 });
+    for (let i = 0; i < 12; i++) {
+      await store.record('h.json', { target: 't' + i, kind: 'daily', ok: true });
+    }
+    const h = await store.load('h.json');
+    assert.equal(h.length, 5);
+    assert.equal(h[4].target, 't11', '最新的必须保留');
+  });
+
+  test('一条都不写时 load 返回空数组', async () => {
+    const io = memIo();
+    const store = createHistoryStore(io);
+    assert.deepEqual(await store.load('h.json'), []);
   });
 });
