@@ -24,6 +24,7 @@ import {
   localTime,
   weekdayCn,
   renderTemplate,
+  dayType,
   makeHistoryEntry,
   appendHistory,
   normalizeHistory,
@@ -973,5 +974,78 @@ describe('createHistoryStore —— 持久化容错（依赖注入 API）', () =
     const io = memIo();
     const store = createHistoryStore(io);
     assert.deepEqual(await store.load('h.json'), []);
+  });
+});
+
+
+describe('dayType —— 交易日/休市日标签（[v0.5] 修复"周日说新交易日"）', () => {
+  const sun = new Date(2026, 8, 20);   // 2026-09-20 周日
+  const sat = new Date(2026, 8, 19);   // 2026-09-19 周六
+  const mon = new Date(2026, 8, 21);   // 2026-09-21 周一
+  const fri = new Date(2026, 8, 18);   // 2026-09-18 周五
+
+  test('周六周日 → 休市日', () => {
+    assert.equal(dayType(sun), '休市日');
+    assert.equal(dayType(sat), '休市日');
+  });
+
+  test('周一到周五 → 交易日', () => {
+    for (let i = 0; i < 5; i++) {
+      assert.equal(dayType(new Date(2026, 8, 14 + i)), '交易日',
+        `2026-09-${14 + i} 应为交易日`);
+    }
+  });
+
+  test('可自定义标签', () => {
+    assert.equal(dayType(sun, { weekend: '周末啦' }), '周末啦');
+    assert.equal(dayType(mon, { weekday: '开工日' }), '开工日');
+  });
+
+  test('规则只给一半时，另一半用默认值', () => {
+    assert.equal(dayType(sun, { weekday: 'X' }), '休市日');
+    assert.equal(dayType(mon, { weekend: 'Y' }), '交易日');
+  });
+
+  test('规则为空串/空白 → 回退默认（不返回空）', () => {
+    assert.equal(dayType(sun, { weekend: '   ' }), '休市日');
+    assert.equal(dayType(mon, { weekday: '' }), '交易日');
+  });
+
+  test('规则不是对象 → 用默认，不崩', () => {
+    assert.equal(dayType(sun, null), '休市日');
+    assert.equal(dayType(sun, 'bad'), '休市日');
+    assert.equal(dayType(mon, undefined), '交易日');
+  });
+
+  test('★renderTemplate 支持 {dayType}，周末渲染为休市日', () => {
+    assert.equal(
+      renderTemplate('📅 新{dayType} | 请执行日计划', sun),
+      '📅 新休市日 | 请执行日计划',
+    );
+    assert.equal(
+      renderTemplate('📅 新{dayType} | 请执行日计划', mon),
+      '📅 新交易日 | 请执行日计划',
+    );
+  });
+
+  test('★★回归：这正是触发本功能的真实场景', () => {
+    // 2026-09-19 是周六，但配置里写死了"新交易日" → 消息与事实不符。
+    // 用模板变量后，同一条配置在周六渲染出"休市日"。
+    const configured = '📅 新{dayType} | 防线:浪潮65/77.8 | 请执行今日日计划';
+    const satRendered = renderTemplate(configured, sat);
+    assert.ok(satRendered.includes('休市日'), '周六必须说休市日');
+    assert.ok(!satRendered.includes('新交易日'), '周六不能说新交易日');
+  });
+
+  test('renderTemplate 的第三个参数可传自定义规则', () => {
+    assert.equal(
+      renderTemplate('{dayType}!', sun, { weekend: '不开盘' }),
+      '不开盘!',
+    );
+  });
+
+  test('不传规则时行为不变（向后兼容）', () => {
+    assert.equal(renderTemplate('{weekday}', sun), '星期日');
+    assert.equal(renderTemplate('{date}', sun), '2026-09-20');
   });
 });
