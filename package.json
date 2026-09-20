@@ -1,6 +1,6 @@
 {
   "name": "dsh-boot-wake",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Wake any DSH session automatically on reboot or new day — configurable per workspace/session. Generic boot-time self-wake for DeepSeek Harness.",
   "type": "module",
   "main": "lib/index.js",
