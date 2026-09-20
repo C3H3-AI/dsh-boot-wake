@@ -96,7 +96,9 @@ dsh plugin --profile web add dsh-boot-wake
 - 转义：`{{time}}` → 字面量 `{time}`
 - 例：`📅 新{dayType}（{date} {weekday}）| 请执行计划`
 
-> **`{dayType}` 只区分工作日与周末，不判断法定节假日。**
+> ⚠️ **`{dayType}` 只区分工作日与周末，不判断法定节假日。**
+> 元旦、春节、国庆等**法定休市日仍会被判为「交易日」**——
+> 一年约 11 个交易日会说错话。**请勿用于交易决策**，或自行覆盖标签。
 > A股节假日需要真实交易日历（每年变化），塞进通用插件会引入业务耦合与
 > 年度维护负担。需要精确判断的场景，请在你的业务层生成好文案，
 > 或调用 `renderTemplate(text, now, { weekday: 'X', weekend: 'Y' })` 自定义标签。
@@ -174,7 +176,7 @@ curl http://127.0.0.1:3080/api/boot-wake
 零第三方依赖，使用 Node 内置 `node:test`：
 
 ```bash
-node --test          # 70 个用例
+node --test test/*.test.js   # 214 个用例
 npm test             # 同上
 npm run check        # 语法检查
 ```

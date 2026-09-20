@@ -25,6 +25,7 @@ import {
   weekdayCn,
   renderTemplate,
   dayType,
+  validateDayTypeRule,
   makeHistoryEntry,
   appendHistory,
   normalizeHistory,
@@ -1047,5 +1048,83 @@ describe('dayType —— 交易日/休市日标签（[v0.5] 修复"周日说新�
   test('不传规则时行为不变（向后兼容）', () => {
     assert.equal(renderTemplate('{weekday}', sun), '星期日');
     assert.equal(renderTemplate('{date}', sun), '2026-09-20');
+  });
+});
+
+
+describe('[审查补充 2026-09-20] 变异测试暴露的覆盖缺口', () => {
+  test('★M3：带前后空格的合法标签会被 trim（此前无覆盖）', () => {
+    // 审查员把 `raw.trim() ? raw.trim() : fallback` 改成 `raw.trim() ? raw : fallback`
+    // 时，204 个测试全过 —— 说明 trim 的返回值契约没被锁住。
+    assert.equal(dayType(new Date(2026, 8, 19), { weekend: '  周末啦  ' }), '周末啦');
+    assert.equal(dayType(new Date(2026, 8, 21), { weekday: '\t开工日\t' }), '开工日');
+    // 两端都有换行也要处理
+    assert.equal(dayType(new Date(2026, 8, 19), { weekend: '\n休市\n' }), '休市');
+  });
+
+  test('★M3 反向：内层空格保留（只 trim 两端）', () => {
+    assert.equal(dayType(new Date(2026, 8, 19), { weekend: '  非 交易日  ' }), '非 交易日');
+  });
+});
+
+describe('[审查补充] dayTypeRule 端到端接线（此前完全没测）', () => {
+  const cfg = (rule) => ({
+    targets: [{
+      id: 't1', sessionId: 'session-x', enabled: true,
+      rebootMessage: '📅 新{dayType}',
+      dayTypeRule: rule,
+    }],
+  });
+  const sat = new Date(2026, 8, 19, 10, 0);
+  const mon = new Date(2026, 8, 21, 10, 0);
+  // ⚠️ 参数名是 `now` 不是 `at`（我第一次写错，导致注入了真实当前时间）
+  const run = (rule, when) => planWakes({
+    config: cfg(rule), state: { pid: 100, marks: {} },
+    myPid: 200, today: localDay(when), now: when,
+  }).plan[0]?.message;
+
+  test('★★回归：target.dayTypeRule 必须真的生效（曾只是文档承诺）', () => {
+    // 审查发现：dayTypeRule 全仓库只出现在注释里，planWakes 调用
+    // renderTemplate(raw, at) 时没传第三个参数 → 用户配了被静默忽略。
+    assert.equal(run({ weekend: '周末不开盘' }, sat), '📅 新周末不开盘');
+  });
+
+  test('只覆盖 weekday 时，周末仍用默认', () => {
+    assert.equal(run({ weekday: '开工日' }, mon), '📅 新开工日');
+    assert.equal(run({ weekday: '开工日' }, sat), '📅 新休市日');
+  });
+
+  test('不配 dayTypeRule 时行为不变（向后兼容）', () => {
+    assert.equal(run(undefined, sat), '📅 新休市日');
+    assert.equal(run(undefined, mon), '📅 新交易日');
+  });
+
+  test('畸形 dayTypeRule 不破坏渲染（回退默认）', () => {
+    assert.equal(run('bad', sat), '📅 新休市日');
+    assert.equal(run({ weekend: 123 }, sat), '📅 新休市日');
+    assert.equal(run({ weekend: '   ' }, sat), '📅 新休市日');
+  });
+});
+
+describe('[审查补充] validateDayTypeRule', () => {
+  test('过滤非法项，保留合法项', () => {
+    assert.deepEqual(
+      validateDayTypeRule({ weekday: 'X', weekend: 123, other: 'y' }),
+      { weekday: 'X' },
+    );
+  });
+
+  test('trim 合法值', () => {
+    assert.deepEqual(validateDayTypeRule({ weekend: '  Y  ' }), { weekend: 'Y' });
+  });
+
+  test('非对象输入返回空对象', () => {
+    assert.deepEqual(validateDayTypeRule(null), {});
+    assert.deepEqual(validateDayTypeRule('x'), {});
+    assert.deepEqual(validateDayTypeRule(undefined), {});
+  });
+
+  test('全空白值被丢弃', () => {
+    assert.deepEqual(validateDayTypeRule({ weekday: '   ', weekend: '' }), {});
   });
 });
