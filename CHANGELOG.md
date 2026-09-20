@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-09-20
+
+### Added
+- **重启唤醒冷却**（`rebootCooldownMs`，默认 10 分钟）。
+  同一目标在冷却期内不重复发重启唤醒。
+
+### Why
+实测发现：一天内连续重启时，同一 agent 被唤醒 5 次以上
+（08:33 / 08:37 / 08:39 ...）。原因是去重只靠 `bootPid !== myPid`，
+而每次重启 PID 必然变化 → 恒成立。
+而那个 agent 的待办是空的，每次被唤醒只会回一句"无需处理"，
+纯粹消耗 token。
+
+### Notes
+- 每个目标可单独配置 `rebootCooldownMs`；设为 0 可关闭冷却。
+- 新增 state 字段 `marks.<id>.lastRebootAt`（ISO 时间戳）。
+- 仅影响**重启唤醒**；每日签到（daily）不受影响。
+
 ## [0.5.0] - 2026-09-20
 
 ### Added
